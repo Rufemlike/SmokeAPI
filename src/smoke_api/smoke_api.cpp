@@ -27,6 +27,7 @@
 
 #ifdef KB_WIN
 #include "koalabox/win.hpp"
+#include <psapi.h>
 #elif defined(KB_LINUX) && defined(KB_32)
 #include "generated/32/proxy_exports.hpp"
 #elif defined(KB_LINUX) && defined(KB_64)
@@ -314,6 +315,77 @@ namespace {
         KB_HOOK_DETOUR_MODULE(SteamAPI_SteamGameServer_v015, steam_api_handle);
         KB_HOOK_DETOUR_MODULE(SteamAPI_SteamUser_v023, steam_api_handle);
     }
+#ifdef KB_WIN
+    void patch_arma3_fade_scripts() {
+        try {
+            const auto exe_path = kb::lib::get_fs_path(nullptr);
+            const auto exe_name = kb::path::to_str(exe_path.filename());
+            std::string exe_lower = exe_name;
+            std::transform(exe_lower.begin(), exe_lower.end(), exe_lower.begin(), ::tolower);
+
+            if (exe_lower.find("arma3") == std::string::npos) {
+                return;
+            }
+
+            LOG_INFO("SmokeAPI: Arma 3 process detected. Starting background memory scanner for FADE scripts...");
+
+            // Give process time to load modules and PBO files into memory
+            std::this_thread::sleep_for(std::chrono::seconds(3));
+
+            SYSTEM_INFO sysInfo;
+            GetSystemInfo(&sysInfo);
+
+            uint8_t* p = reinterpret_cast<uint8_t*>(sysInfo.lpMinimumApplicationAddress);
+            uint8_t* maxAddr = reinterpret_cast<uint8_t*>(sysInfo.lpMaximumApplicationAddress);
+
+            const std::string target_pattern = "functions_f_tacops\\systems\\fn_enableDebugSystem.sqf";
+            const std::string patch_pattern  = "functions_f_tacops\\systems\\fn_disabledDebugSys.sqf";
+
+            const std::string target_pattern2 = "functions_f_tacops\\systems\\fn_debugCounter.sqf";
+            const std::string patch_pattern2  = "functions_f_tacops\\systems\\fn_debugCounXX.sqf";
+
+            size_t patched_count = 0;
+
+            MEMORY_BASIC_INFORMATION mbi;
+            while (p < maxAddr) {
+                if (VirtualQuery(p, &mbi, sizeof(mbi)) == sizeof(mbi)) {
+                    if ((mbi.State == MEM_COMMIT) && !(mbi.Protect & PAGE_GUARD) && !(mbi.Protect & PAGE_NOACCESS)) {
+                        if (mbi.RegionSize >= target_pattern.size()) {
+                            uint8_t* region_end = reinterpret_cast<uint8_t*>(mbi.BaseAddress) + mbi.RegionSize - target_pattern.size();
+                            for (uint8_t* cur = reinterpret_cast<uint8_t*>(mbi.BaseAddress); cur <= region_end; ++cur) {
+                                if (_strnicmp(reinterpret_cast<const char*>(cur), target_pattern.c_str(), target_pattern.size()) == 0) {
+                                    DWORD oldProtect = 0;
+                                    if (VirtualProtect(cur, patch_pattern.size(), PAGE_EXECUTE_READWRITE, &oldProtect)) {
+                                        std::memcpy(cur, patch_pattern.c_str(), patch_pattern.size());
+                                        VirtualProtect(cur, patch_pattern.size(), oldProtect, &oldProtect);
+                                        LOG_INFO("SmokeAPI: Successfully neutralized fn_enableDebugSystem at {:p}", (void*)cur);
+                                        patched_count++;
+                                    }
+                                }
+                                if (_strnicmp(reinterpret_cast<const char*>(cur), target_pattern2.c_str(), target_pattern2.size()) == 0) {
+                                    DWORD oldProtect = 0;
+                                    if (VirtualProtect(cur, patch_pattern2.size(), PAGE_EXECUTE_READWRITE, &oldProtect)) {
+                                        std::memcpy(cur, patch_pattern2.c_str(), patch_pattern2.size());
+                                        VirtualProtect(cur, patch_pattern2.size(), oldProtect, &oldProtect);
+                                        LOG_INFO("SmokeAPI: Successfully neutralized fn_debugCounter at {:p}", (void*)cur);
+                                        patched_count++;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    p = reinterpret_cast<uint8_t*>(mbi.BaseAddress) + mbi.RegionSize;
+                } else {
+                    p += 4096;
+                }
+            }
+
+            LOG_INFO("SmokeAPI: FADE scripts neutralization complete. Total patched instances: {}", patched_count);
+        } catch (const std::exception& e) {
+            LOG_ERROR("patch_arma3_fade_scripts error: {}", e.what());
+        }
+    }
+#endif
 }
 
 namespace smoke_api {
@@ -358,6 +430,10 @@ namespace smoke_api {
             }
 
             init_lib_monitor();
+
+#ifdef KB_WIN
+            std::thread(patch_arma3_fade_scripts).detach();
+#endif
 
             init_complete = true;
             LOG_INFO("Initialization complete");
