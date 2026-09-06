@@ -36,7 +36,7 @@ namespace {
 
         {
             interface_data_t data;
-            data.fallback_version = "STEAMAPPS_INTERFACE_VERSION008";
+            data.fallback_version = "STEAMAPPS_INTERFACE_VERSION009";
             data.entry_map = {
                 ENTRY(ISteamApps, BIsSubscribedApp),
                 ENTRY(ISteamApps, BIsDlcInstalled),
@@ -50,7 +50,7 @@ namespace {
 
         {
             interface_data_t data;
-            data.fallback_version = "SteamClient021";
+            data.fallback_version = "SteamClient023";
             data.entry_map = {
                 ENTRY(ISteamClient, GetISteamApps),
                 ENTRY(ISteamClient, GetISteamUser),

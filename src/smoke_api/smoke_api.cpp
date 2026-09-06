@@ -286,6 +286,13 @@ C_DECL(void*) SteamAPI_SteamApps_v008() {
     return ptr;
 }
 
+C_DECL(void*) SteamAPI_SteamApps_v009() {
+    static const auto original = KB_HOOK_GET_HOOKED_FN(SteamAPI_SteamApps_v009);
+    const auto ptr = original();
+    steam_interfaces::hook_virtuals(ptr, "STEAMAPPS_INTERFACE_VERSION009");
+    return ptr;
+}
+
 C_DECL(void*) SteamAPI_SteamHTTP_v003() {
     static const auto original = KB_HOOK_GET_HOOKED_FN(SteamAPI_SteamHTTP_v003);
     const auto ptr = original();
@@ -311,6 +318,7 @@ namespace {
     void hook_flat_apis(void* steam_api_handle) {
         if(!steam_api_handle) return;
         KB_HOOK_DETOUR_MODULE(SteamAPI_SteamApps_v008, steam_api_handle);
+        KB_HOOK_DETOUR_MODULE(SteamAPI_SteamApps_v009, steam_api_handle);
         KB_HOOK_DETOUR_MODULE(SteamAPI_SteamHTTP_v003, steam_api_handle);
         KB_HOOK_DETOUR_MODULE(SteamAPI_SteamGameServer_v015, steam_api_handle);
         KB_HOOK_DETOUR_MODULE(SteamAPI_SteamUser_v023, steam_api_handle);
