@@ -40,10 +40,8 @@ namespace {
             data.entry_map = {
                 ENTRY(ISteamApps, BIsSubscribedApp),
                 ENTRY(ISteamApps, BIsDlcInstalled),
-                ENTRY(ISteamApps, InstallDLC),
                 ENTRY(ISteamApps, GetDLCCount),
                 ENTRY(ISteamApps, BGetDLCDataByIndex),
-                ENTRY(ISteamApps, GetDlcDownloadProgress),
             };
             map.emplace("STEAMAPPS_INTERFACE_VERSION", std::move(data));
         }
@@ -54,10 +52,8 @@ namespace {
             data.entry_map = {
                 ENTRY(ISteamClient, GetISteamApps),
                 ENTRY(ISteamClient, GetISteamUser),
-                ENTRY(ISteamClient, GetISteamGameServer),
                 ENTRY(ISteamClient, GetISteamGenericInterface),
                 ENTRY(ISteamClient, GetISteamInventory),
-                ENTRY(ISteamClient, GetISteamHTTP),
             };
             map.emplace(steam_interfaces::STEAM_CLIENT, std::move(data));
         }
@@ -75,10 +71,7 @@ namespace {
             interface_data_t data;
             data.fallback_version = "STEAMHTTP_INTERFACE_VERSION003";
             data.entry_map = {
-                ENTRY(ISteamHTTP, CreateHTTPRequest),
-                ENTRY(ISteamHTTP, ReleaseHTTPRequest),
                 ENTRY(ISteamHTTP, GetHTTPResponseBodyData),
-                ENTRY(ISteamHTTP, GetHTTPResponseBodySize),
                 ENTRY(ISteamHTTP, GetHTTPStreamingResponseBodyData),
                 ENTRY(ISteamHTTP, SetHTTPRequestRawPostBody),
             };
@@ -105,7 +98,6 @@ namespace {
             data.fallback_version = "SteamUser023";
             data.entry_map = {
                 ENTRY(ISteamUser, UserHasLicenseForApp),
-                ENTRY(ISteamUser, BIsSubscribedApp),
             };
             map.emplace("SteamUser", std::move(data));
         }
