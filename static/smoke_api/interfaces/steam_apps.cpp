@@ -1,11 +1,4 @@
-#include <algorithm>
-#include <cstring>
-#include <format>
-#include <map>
-#include <mutex>
 #include <set>
-#include <string>
-#include <vector>
 
 #include <koalabox/logger.hpp>
 
@@ -68,20 +61,7 @@ namespace {
             std::ranges::copy(dlc_list, std::back_inserter(aggregated_dlcs));
         };
 
-        append_dlcs(smoke_api::config::get_extra_dlcs(app_id), "local config extra_dlcs");
-        if(app_id != 107410) {
-            append_dlcs(smoke_api::config::get_extra_dlcs(107410), "base game 107410 extra_dlcs");
-        }
-
-        std::vector<DLC> override_dlcs;
-        for(const auto& [dlc_id_str, status] : smoke_api::config::get().override_dlc_status) {
-            if(status == smoke_api::config::AppStatus::UNLOCKED) {
-                try {
-                    override_dlcs.emplace_back(dlc_id_str, std::format("Arma 3 DLC {}", dlc_id_str));
-                } catch(...) {}
-            }
-        }
-        append_dlcs(override_dlcs, "override_dlc_status");
+        append_dlcs(smoke_api::config::get_extra_dlcs(app_id), "local config");
 
         const auto github_dlcs_opt = smoke_api::api::fetch_dlcs_from_github(app_id);
         if(github_dlcs_opt) {
@@ -99,23 +79,10 @@ namespace {
             append_dlcs(smoke_api::cache::get_dlcs(app_id), "disk cache");
         }
 
-        // De-duplicate aggregated DLCs by AppId_t, preserving the first assigned name (from extra_dlcs)
-        std::map<AppId_t, DLC> unique_dlcs_map;
-        for(const auto& dlc : aggregated_dlcs) {
-            if (!unique_dlcs_map.contains(dlc.get_id())) {
-                unique_dlcs_map[dlc.get_id()] = dlc;
-            }
-        }
-
-        std::vector<DLC> unique_dlcs;
-        for(const auto& [id, dlc] : unique_dlcs_map) {
-            unique_dlcs.push_back(dlc);
-        }
-
         // Cache DLCs in memory and cache for future use
-        get_app_dlc_map()[app_id] = unique_dlcs;
+        get_app_dlc_map()[app_id] = aggregated_dlcs;
 
-        smoke_api::cache::save_dlcs(app_id, unique_dlcs);
+        smoke_api::cache::save_dlcs(app_id, aggregated_dlcs);
     }
 }
 
@@ -164,16 +131,25 @@ namespace smoke_api::steam_apps {
             }
 
             const auto original_count = original_function();
-            fetch_and_cache_dlcs(app_id);
+            LOG_DEBUG("{} -> Original DLC count: {}", function_name, original_count);
 
-            if(!get_app_dlc_map().empty() && get_app_dlc_map().contains(app_id)) {
-                const auto& dlcs = get_app_dlc_map()[app_id];
-                if(!dlcs.empty()) {
-                    return total_count(static_cast<int>(dlcs.size()));
-                }
+            if(original_count < MAX_DLC) {
+                return total_count(original_count);
             }
 
-            return total_count(original_count);
+            LOG_DEBUG(
+                "{} -> Game has {} or more DLCs. Fetching DLCs from remote sources.",
+                function_name, original_count
+            );
+
+            fetch_and_cache_dlcs(app_id);
+
+            if(get_app_dlc_map().empty()) {
+                LOG_DEBUG("{} -> No cached DLCs, responding with original count", function_name);
+                return total_count(original_count);
+            }
+
+            return total_count(static_cast<int>(get_app_dlc_map()[app_id].size()));
         } catch(const std::exception& e) {
             LOG_ERROR("{} -> Uncaught exception: {}", function_name, e.what());
             return 0;

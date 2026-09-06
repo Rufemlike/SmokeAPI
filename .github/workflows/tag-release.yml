@@ -8,7 +8,7 @@ on:
 jobs:
   build-binaries:
     name: '🏗️ Build Binaries'
-    uses: ./.github/workflows/matrix-build.yml
+    uses: acidicoala/SmokeAPI/.github/workflows/matrix-build.yml@master
 
   create-release:
     name: '📦 Create Release'
