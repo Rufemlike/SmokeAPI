@@ -15,4 +15,9 @@ namespace smoke_api {
     void shutdown();
 
     AppId_t get_app_id();
+
+    HSteamUser get_active_steam_user();
+    HSteamPipe get_active_steam_pipe();
+    void set_active_steam_user(HSteamUser user);
+    void set_active_steam_pipe(HSteamPipe pipe);
 }

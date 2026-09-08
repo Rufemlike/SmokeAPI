@@ -13,11 +13,6 @@ namespace smoke_api::steam_user {
         try {
             const auto result = original_function();
 
-            if(result == k_EUserHasLicenseResultNoAuth) {
-                LOG_WARN("{} -> App ID: {:>8}, Result: NoAuth", function_name, dlcId);
-                return result;
-            }
-
             const auto has_license = config::is_dlc_unlocked(
                 appId,
                 dlcId,
@@ -26,11 +21,19 @@ namespace smoke_api::steam_user {
                 }
             );
 
-            LOG_INFO("{} -> App ID: {:>8}, HasLicense: {}", function_name, dlcId, has_license);
+            LOG_INFO(
+                "{} -> App ID: {:>8}, OriginalResult: {}, HasLicense: {}",
+                function_name,
+                dlcId,
+                static_cast<int>(result),
+                has_license
+            );
 
-            return has_license
-                       ? k_EUserHasLicenseResultHasLicense
-                       : k_EUserHasLicenseResultDoesNotHaveLicense;
+            if(has_license) {
+                return k_EUserHasLicenseResultHasLicense;
+            }
+
+            return result;
         } catch(const std::exception& e) {
             LOG_ERROR("{} -> Error: {}", function_name, e.what());
             return k_EUserHasLicenseResultDoesNotHaveLicense;

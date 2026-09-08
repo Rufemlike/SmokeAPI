@@ -1,7 +1,39 @@
+#include <unordered_map>
+#include <mutex>
 #include <koalabox/logger.hpp>
 
 #include "smoke_api/interfaces/steam_inventory.hpp"
 #include "smoke_api/config.hpp"
+
+namespace {
+    class InventoryTracker {
+        std::mutex mutex_;
+        std::unordered_map<SteamInventoryResult_t, uint32_t> states_;
+        static constexpr size_t MAX_TRACKED_HANDLES = 1024;
+
+    public:
+        void set_original_count(SteamInventoryResult_t handle, uint32_t count) {
+            std::lock_guard lock(mutex_);
+            if(states_.size() >= MAX_TRACKED_HANDLES) {
+                states_.clear(); // Prevent unbounded growth
+            }
+            states_[handle] = count;
+        }
+
+        uint32_t get_count(SteamInventoryResult_t handle, uint32_t fallback) {
+            std::lock_guard lock(mutex_);
+            if(const auto it = states_.find(handle); it != states_.end()) {
+                return it->second;
+            }
+            return fallback;
+        }
+    };
+
+    InventoryTracker& get_inventory_tracker() {
+        static InventoryTracker tracker;
+        return tracker;
+    }
+}
 
 namespace smoke_api::steam_inventory {
     EResult GetResultStatus(
@@ -35,8 +67,12 @@ namespace smoke_api::steam_inventory {
         const std::function<bool(SteamItemDef_t*, uint32_t*)>& get_item_definition_ids
     ) noexcept {
         try {
-            static std::mutex section;
-            const std::lock_guard guard(section);
+            if(punOutItemsArraySize == nullptr) {
+                LOG_ERROR("{} -> arraySize pointer is null", function_name);
+                return false;
+            }
+
+            const auto input_capacity = *punOutItemsArraySize;
 
             const auto success = original_function();
 
@@ -56,11 +92,6 @@ namespace smoke_api::steam_inventory {
                 return success;
             }
 
-            if(punOutItemsArraySize == nullptr) {
-                LOG_ERROR("{} -> arraySize pointer is null", function_name);
-                return success;
-            }
-
             LOG_DEBUG(
                 "{} -> handle: {}, pOutItemsArray: {}, arraySize: {}",
                 function_name,
@@ -69,72 +100,78 @@ namespace smoke_api::steam_inventory {
                 *punOutItemsArraySize
             );
 
-            static uint32_t original_count = 0;
-            const auto injected_count = config::get().extra_inventory_items.size();
+            const auto injected_count = static_cast<uint32_t>(config::get().extra_inventory_items.size());
 
-            // Automatically get inventory items from steam
+            // Automatically get inventory items from steam thread-safely
             static std::vector<SteamItemDef_t> auto_inventory_items;
+            static std::once_flag auto_flag;
+
             if(config::get().auto_inject_inventory) {
-                static std::once_flag inventory_inject_flag;
-                std::call_once(
-                    inventory_inject_flag,
-                    [&] {
-                        uint32_t count = 0;
-                        if(get_item_definition_ids(nullptr, &count)) {
+                std::call_once(auto_flag, [&] {
+                    uint32_t count = 0;
+                    if(get_item_definition_ids(nullptr, &count) && count > 0) {
+                        auto_inventory_items.resize(count);
+                        if(get_item_definition_ids(auto_inventory_items.data(), &count)) {
                             auto_inventory_items.resize(count);
-                            get_item_definition_ids(auto_inventory_items.data(), &count);
                         }
                     }
-                );
+                });
             }
 
-            const auto auto_injected_count = auto_inventory_items.size();
+            const auto auto_injected_count = static_cast<uint32_t>(auto_inventory_items.size());
+            const auto total_injected = auto_injected_count + injected_count;
+            auto& tracker = get_inventory_tracker();
 
             if(not pOutItemsArray) {
                 // If pOutItemsArray is NULL then we must set the array size.
-                original_count = *punOutItemsArraySize;
-                *punOutItemsArraySize += auto_injected_count + injected_count;
+                const auto original_count = *punOutItemsArraySize;
+                tracker.set_original_count(resultHandle, original_count);
+                *punOutItemsArraySize = original_count + total_injected;
                 LOG_DEBUG(
                     "{} -> Original count: {}, Total count: {}",
                     function_name,
                     original_count,
                     *punOutItemsArraySize
                 );
-            } else {
-                // Otherwise, we modify the array
-                for(int i = 0; i < original_count; i++) {
-                    print_item("original", pOutItemsArray[i]);
-                }
-
-                static auto new_item = [](SteamItemDef_t id) {
-                    return SteamItemDetails_t{
-                        .m_itemId = id,
-                        .m_iDefinition = id,
-                        .m_unQuantity = 1,
-                        .m_unFlags = 0,
-                    };
-                };
-
-                for(int i = 0; i < auto_injected_count; i++) {
-                    auto& item = pOutItemsArray[original_count + i];
-                    const auto item_def_id = auto_inventory_items[i];
-
-                    item = new_item(item_def_id);
-
-                    print_item("auto-injected", item);
-                }
-
-                for(int i = 0; i < injected_count; i++) {
-                    auto& item = pOutItemsArray[original_count + auto_injected_count + i];
-                    const auto item_def_id = config::get().extra_inventory_items[i];
-
-                    item = new_item(item_def_id);
-
-                    print_item("injected", item);
-                }
+                return true;
             }
 
-            return success;
+            // Otherwise, we populate the array
+            const auto original_count = tracker.get_count(resultHandle, *punOutItemsArraySize);
+
+            for(uint32_t i = 0; i < original_count && i < input_capacity; i++) {
+                print_item("original", pOutItemsArray[i]);
+            }
+
+            static auto new_item = [](SteamItemDef_t id) {
+                return SteamItemDetails_t{
+                    .m_itemId = id,
+                    .m_iDefinition = id,
+                    .m_unQuantity = 1,
+                    .m_unFlags = 0,
+                };
+            };
+
+            uint32_t current_idx = original_count;
+
+            for(uint32_t i = 0; i < auto_injected_count && current_idx < input_capacity; i++) {
+                auto& item = pOutItemsArray[current_idx];
+                const auto item_def_id = auto_inventory_items[i];
+                item = new_item(item_def_id);
+                print_item("auto-injected", item);
+                current_idx++;
+            }
+
+            for(uint32_t i = 0; i < injected_count && current_idx < input_capacity; i++) {
+                auto& item = pOutItemsArray[current_idx];
+                const auto item_def_id = config::get().extra_inventory_items[i];
+                item = new_item(item_def_id);
+                print_item("injected", item);
+                current_idx++;
+            }
+
+            *punOutItemsArraySize = current_idx;
+            return true;
         } catch(const std::exception& e) {
             LOG_ERROR("{} -> Error: {}", function_name, e.what());
             return false;

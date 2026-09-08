@@ -194,7 +194,7 @@ namespace {
             THIS = CreateInterface(version_map.at("ISteamClient").c_str(), nullptr);
             if(THIS) {
                 if(const auto get_steam_utils = SMK_FIND_INTERFACE_FUNC(THIS, ISteamClient, GetISteamUtils)) {
-                    constexpr auto steam_pipe = 1;
+                    const auto steam_pipe = smoke_api::get_active_steam_pipe();
                     const auto& utils_version = version_map.at("ISteamUtils");
                     THIS = get_steam_utils(ARGS(steam_pipe, utils_version.c_str()));
                     if(THIS) {
@@ -524,5 +524,24 @@ namespace smoke_api {
             }
         }
         return g_steamclient_handle;
+    }
+
+    static std::atomic<HSteamUser> g_active_user{1};
+    static std::atomic<HSteamPipe> g_active_pipe{1};
+
+    HSteamUser get_active_steam_user() {
+        return g_active_user.load(std::memory_order_relaxed);
+    }
+
+    HSteamPipe get_active_steam_pipe() {
+        return g_active_pipe.load(std::memory_order_relaxed);
+    }
+
+    void set_active_steam_user(HSteamUser user) {
+        if(user) g_active_user.store(user, std::memory_order_relaxed);
+    }
+
+    void set_active_steam_pipe(HSteamPipe pipe) {
+        if(pipe) g_active_pipe.store(pipe, std::memory_order_relaxed);
     }
 }

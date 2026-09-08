@@ -13,24 +13,43 @@ namespace smoke_api::config {
         return DLC::get_dlcs_from_apps(get().extra_dlcs, app_id);
     }
 
+    constexpr std::string_view status_to_string(AppStatus status) noexcept {
+        switch(status) {
+            case AppStatus::ORIGINAL:   return "original";
+            case AppStatus::UNLOCKED:   return "unlocked";
+            case AppStatus::LOCKED:     return "locked";
+            case AppStatus::UNDEFINED:  return "undefined";
+            default:                    return "unknown";
+        }
+    }
+
     bool is_dlc_unlocked(
         const AppId_t app_id,
         const AppId_t dlc_id,
         const std::function<bool()>& original_function
     ) {
-        auto status = get().default_app_status;
+        const auto& cfg = get();
+        auto status = cfg.default_app_status;
 
         const auto app_id_str = std::to_string(app_id);
-        if(get().override_app_status.contains(app_id_str)) {
-            status = get().override_app_status[app_id_str];
+        if(const auto it = cfg.override_app_status.find(app_id_str); it != cfg.override_app_status.end()) {
+            status = it->second;
         }
 
         const auto dlc_id_str = std::to_string(dlc_id);
-        if(get().override_dlc_status.contains(dlc_id_str)) {
-            status = get().override_dlc_status[dlc_id_str];
+        if(const auto it = cfg.override_dlc_status.find(dlc_id_str); it != cfg.override_dlc_status.end()) {
+            status = it->second;
         }
 
-        bool is_unlocked;
+        bool is_unlocked = false;
+        std::optional<bool> orig_result;
+
+        auto get_orig = [&]() -> bool {
+            if(!orig_result.has_value()) {
+                orig_result = original_function ? original_function() : false;
+            }
+            return *orig_result;
+        };
 
         switch(status) {
         case AppStatus::UNLOCKED:
@@ -42,7 +61,7 @@ namespace smoke_api::config {
         case AppStatus::ORIGINAL:
         case AppStatus::UNDEFINED:
         default:
-            is_unlocked = original_function();
+            is_unlocked = get_orig();
             break;
         }
 
@@ -50,8 +69,8 @@ namespace smoke_api::config {
             "App ID: {}, DLC ID: {}, Status: {}, Original: {}, Unlocked: {}",
             app_id_str,
             dlc_id_str,
-            nlohmann::json(status).dump(),
-            original_function(),
+            status_to_string(status),
+            orig_result.has_value() ? (*orig_result ? "true" : "false") : "skipped",
             is_unlocked
         );
 

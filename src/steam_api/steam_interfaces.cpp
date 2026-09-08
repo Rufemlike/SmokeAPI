@@ -42,6 +42,14 @@ namespace {
                 ENTRY(ISteamApps, BIsDlcInstalled),
                 ENTRY(ISteamApps, GetDLCCount),
                 ENTRY(ISteamApps, BGetDLCDataByIndex),
+                ENTRY(ISteamApps, BIsAppInstalled),
+                ENTRY(ISteamApps, GetEarliestPurchaseUnixTime),
+                ENTRY(ISteamApps, BIsTimedTrial),
+                ENTRY(ISteamApps, GetDlcDownloadProgress),
+                ENTRY(ISteamApps, GetAppInstallDir),
+                ENTRY(ISteamApps, BIsSubscribedFromFreeWeekend),
+                ENTRY(ISteamApps, InstallDLC),
+                ENTRY(ISteamApps, UninstallDLC),
             };
             map.emplace("STEAMAPPS_INTERFACE_VERSION", std::move(data));
         }
@@ -54,6 +62,8 @@ namespace {
                 ENTRY(ISteamClient, GetISteamUser),
                 ENTRY(ISteamClient, GetISteamGenericInterface),
                 ENTRY(ISteamClient, GetISteamInventory),
+                ENTRY(ISteamClient, GetISteamGameServer),
+                ENTRY(ISteamClient, GetISteamHTTP),
             };
             map.emplace(steam_interfaces::STEAM_CLIENT, std::move(data));
         }
