@@ -138,7 +138,7 @@ VIRTUAL(bool) ISteamApps_BGetDLCDataByIndex(
         const int cchNameBufferSize
     )
 ) noexcept {
-    const auto is_originally_unlocked = [THIS, p_dlc_id]() -> bool {
+    const auto is_originally_unlocked = [&]() -> bool {
         if (!p_dlc_id) {
             return false;
         }
