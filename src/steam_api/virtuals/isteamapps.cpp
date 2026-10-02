@@ -13,6 +13,9 @@ namespace dlc_downloader {
 }
 
 VIRTUAL(bool) ISteamApps_BIsSubscribedApp(PARAMS(const AppId_t dlc_id)) noexcept {
+    if (dlc_id == 0) {
+        return false;
+    }
     return smoke_api::steam_apps::IsDlcUnlocked(
         __func__,
         smoke_api::get_app_id(),
@@ -41,6 +44,9 @@ static bool is_launcher_process() {
 }
 
 VIRTUAL(bool) ISteamApps_BIsDlcInstalled(PARAMS(const AppId_t dlc_id)) noexcept {
+    if (dlc_id == 0) {
+        return false;
+    }
     std::map<AppId_t, std::string> cdlc_folders = {
         { 1227700, "vn" },
         { 1042220, "GM" },
@@ -132,6 +138,14 @@ VIRTUAL(bool) ISteamApps_BGetDLCDataByIndex(
         const int cchNameBufferSize
     )
 ) noexcept {
+    const auto is_originally_unlocked = [THIS, p_dlc_id]() -> bool {
+        if (!p_dlc_id) {
+            return false;
+        }
+        const auto _ISteamApps_BIsSubscribedApp = KB_HOOK_GET_SWAPPED_FN(THIS, ISteamApps_BIsSubscribedApp);
+        return _ISteamApps_BIsSubscribedApp(ARGS(*p_dlc_id));
+    };
+
     return smoke_api::steam_apps::GetDLCDataByIndex(
         __func__,
         smoke_api::get_app_id(),
@@ -144,9 +158,6 @@ VIRTUAL(bool) ISteamApps_BGetDLCDataByIndex(
             ISteamApps_BGetDLCDataByIndex,
             ARGS(iDLC, p_dlc_id, pbAvailable, pchName, cchNameBufferSize)
         ),
-        SWAPPED_CALL_CLOSURE(
-            ISteamApps_BIsSubscribedApp,
-            ARGS(*p_dlc_id)
-        )
+        is_originally_unlocked
     );
 }

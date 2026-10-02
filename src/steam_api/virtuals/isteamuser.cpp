@@ -8,6 +8,9 @@
 VIRTUAL(EUserHasLicenseForAppResult) ISteamUser_UserHasLicenseForApp(
     PARAMS(const CSteamID steamID, const AppId_t dlc_id)
 ) noexcept {
+    if (dlc_id == 0) {
+        return k_EUserHasLicenseResultDoesNotHaveLicense;
+    }
     return smoke_api::steam_user::UserHasLicenseForApp(
         __func__,
         smoke_api::get_app_id(),
@@ -17,6 +20,9 @@ VIRTUAL(EUserHasLicenseForAppResult) ISteamUser_UserHasLicenseForApp(
 }
 
 VIRTUAL(bool) ISteamUser_BIsSubscribedApp(PARAMS(const AppId_t dlc_id)) noexcept {
+    if (dlc_id == 0) {
+        return false;
+    }
     return smoke_api::steam_apps::IsDlcUnlocked(
         __func__,
         smoke_api::get_app_id(),

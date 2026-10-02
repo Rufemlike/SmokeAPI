@@ -146,7 +146,14 @@ public:
     }
 
     [[nodiscard]] AppId_t get_id() const {
-        return std::stoi(appid);
+        if (appid.empty()) {
+            return 0;
+        }
+        try {
+            return static_cast<AppId_t>(std::stoul(appid));
+        } catch (...) {
+            return 0;
+        }
     }
 
     [[nodiscard]] std::string get_name() const {
