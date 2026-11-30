@@ -335,49 +335,111 @@ namespace {
             SYSTEM_INFO sysInfo;
             GetSystemInfo(&sysInfo);
 
-            uint8_t* p = reinterpret_cast<uint8_t*>(sysInfo.lpMinimumApplicationAddress);
-            uint8_t* maxAddr = reinterpret_cast<uint8_t*>(sysInfo.lpMaximumApplicationAddress);
+            uintptr_t addr = reinterpret_cast<uintptr_t>(sysInfo.lpMinimumApplicationAddress);
+            const uintptr_t max_addr = reinterpret_cast<uintptr_t>(sysInfo.lpMaximumApplicationAddress);
+            const DWORD page_size = sysInfo.dwPageSize ? sysInfo.dwPageSize : 4096;
 
-            const std::string target_pattern = "functions_f_tacops\\systems\\fn_enableDebugSystem.sqf";
-            const std::string patch_pattern  = "functions_f_tacops\\systems\\fn_disabledDebugSys.sqf";
+            struct FadePatch {
+                std::string_view name;
+                std::string_view target;
+                std::string_view replacement;
+            };
 
-            const std::string target_pattern2 = "functions_f_tacops\\systems\\fn_debugCounter.sqf";
-            const std::string patch_pattern2  = "functions_f_tacops\\systems\\fn_debugCounXX.sqf";
+            constexpr FadePatch patches[] = {
+                {
+                    "fn_enableDebugSystem",
+                    "functions_f_tacops\\systems\\fn_enableDebugSystem.sqf",
+                    "functions_f_tacops\\systems\\fn_disabledDebugSys.sqf",
+                },
+                {
+                    "fn_debugCounter",
+                    "functions_f_tacops\\systems\\fn_debugCounter.sqf",
+                    "functions_f_tacops\\systems\\fn_debugCounXX.sqf",
+                },
+            };
 
+            constexpr size_t min_pattern_len = patches[1].target.size();
+            constexpr size_t max_pattern_len = patches[0].target.size();
+            constexpr size_t chunk_size = 64 * 1024;
+            constexpr size_t overlap = max_pattern_len - 1;
+            constexpr DWORD readable_protect =
+                PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY |
+                PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+
+            const HANDLE proc = GetCurrentProcess();
+            std::vector<uint8_t> buffer(chunk_size);
             size_t patched_count = 0;
 
-            MEMORY_BASIC_INFORMATION mbi;
-            while (p < maxAddr) {
-                if (VirtualQuery(p, &mbi, sizeof(mbi)) == sizeof(mbi)) {
-                    if ((mbi.State == MEM_COMMIT) && !(mbi.Protect & PAGE_GUARD) && !(mbi.Protect & PAGE_NOACCESS)) {
-                        if (mbi.RegionSize >= target_pattern.size()) {
-                            uint8_t* region_end = reinterpret_cast<uint8_t*>(mbi.BaseAddress) + mbi.RegionSize - target_pattern.size();
-                            for (uint8_t* cur = reinterpret_cast<uint8_t*>(mbi.BaseAddress); cur <= region_end; ++cur) {
-                                if (_strnicmp(reinterpret_cast<const char*>(cur), target_pattern.c_str(), target_pattern.size()) == 0) {
-                                    DWORD oldProtect = 0;
-                                    if (VirtualProtect(cur, patch_pattern.size(), PAGE_EXECUTE_READWRITE, &oldProtect)) {
-                                        std::memcpy(cur, patch_pattern.c_str(), patch_pattern.size());
-                                        VirtualProtect(cur, patch_pattern.size(), oldProtect, &oldProtect);
-                                        LOG_INFO("SmokeAPI: Successfully neutralized fn_enableDebugSystem at {:p}", (void*)cur);
-                                        patched_count++;
-                                    }
+            MEMORY_BASIC_INFORMATION mbi{};
+            while (addr < max_addr) {
+                if (VirtualQuery(reinterpret_cast<LPCVOID>(addr), &mbi, sizeof(mbi)) != sizeof(mbi)) {
+                    if (max_addr - addr <= page_size) {
+                        break;
+                    }
+                    addr += page_size;
+                    continue;
+                }
+
+                const uintptr_t region_base = reinterpret_cast<uintptr_t>(mbi.BaseAddress);
+                const uintptr_t region_end = region_base + mbi.RegionSize;
+                if (region_end <= addr) {
+                    break;
+                }
+
+                const bool is_readable =
+                    (mbi.State == MEM_COMMIT) &&
+                    !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) &&
+                    ((mbi.Protect & readable_protect) != 0);
+
+                if (is_readable && mbi.RegionSize >= min_pattern_len) {
+                    uintptr_t cursor = std::max(addr, region_base);
+                    while (cursor < region_end && (region_end - cursor) >= min_pattern_len) {
+                        const size_t to_read = static_cast<size_t>(
+                            std::min<uintptr_t>(chunk_size, region_end - cursor)
+                        );
+                        SIZE_T bytes_read = 0;
+                        // ReadProcessMemory safely fails instead of raising C0000005 if another thread frees/unmaps the page
+                        if (!ReadProcessMemory(proc, reinterpret_cast<LPCVOID>(cursor), buffer.data(), to_read, &bytes_read) && bytes_read == 0) {
+                            cursor += page_size;
+                            continue;
+                        }
+
+                        if (bytes_read >= min_pattern_len) {
+                            for (size_t i = 0; i + min_pattern_len <= bytes_read; ++i) {
+                                if ((buffer[i] | 0x20) != 'f' || (buffer[i + 1] | 0x20) != 'u') {
+                                    continue;
                                 }
-                                if (_strnicmp(reinterpret_cast<const char*>(cur), target_pattern2.c_str(), target_pattern2.size()) == 0) {
-                                    DWORD oldProtect = 0;
-                                    if (VirtualProtect(cur, patch_pattern2.size(), PAGE_EXECUTE_READWRITE, &oldProtect)) {
-                                        std::memcpy(cur, patch_pattern2.c_str(), patch_pattern2.size());
-                                        VirtualProtect(cur, patch_pattern2.size(), oldProtect, &oldProtect);
-                                        LOG_INFO("SmokeAPI: Successfully neutralized fn_debugCounter at {:p}", (void*)cur);
-                                        patched_count++;
+
+                                for (const auto& patch : patches) {
+                                    if (i + patch.target.size() > bytes_read) {
+                                        continue;
+                                    }
+                                    if (_strnicmp(reinterpret_cast<const char*>(buffer.data() + i), patch.target.data(), patch.target.size()) == 0) {
+                                        uint8_t* target_addr = reinterpret_cast<uint8_t*>(cursor + i);
+                                        DWORD oldProtect = 0;
+                                        if (VirtualProtect(target_addr, patch.replacement.size(), PAGE_EXECUTE_READWRITE, &oldProtect)) {
+                                            SIZE_T written = 0;
+                                            if (WriteProcessMemory(proc, target_addr, patch.replacement.data(), patch.replacement.size(), &written) &&
+                                                written == patch.replacement.size()) {
+                                                LOG_INFO("SmokeAPI: Successfully neutralized {} at {:p}", patch.name, static_cast<void*>(target_addr));
+                                                patched_count++;
+                                            }
+                                            VirtualProtect(target_addr, patch.replacement.size(), oldProtect, &oldProtect);
+                                        }
                                     }
                                 }
                             }
                         }
+
+                        if (cursor + bytes_read >= region_end) {
+                            break;
+                        }
+                        const size_t step = (bytes_read > overlap) ? (bytes_read - overlap) : bytes_read;
+                        cursor += step;
                     }
-                    p = reinterpret_cast<uint8_t*>(mbi.BaseAddress) + mbi.RegionSize;
-                } else {
-                    p += 4096;
                 }
+
+                addr = region_end;
             }
 
             LOG_INFO("SmokeAPI: FADE scripts neutralization complete. Total patched instances: {}", patched_count);
